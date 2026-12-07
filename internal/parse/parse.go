@@ -21,21 +21,14 @@ type Line struct {
 // from Text so callers see canonical line content; Parse does not preserve
 // line endings (rewrite.Apply handles that on the original byte stream).
 func Parse(content string) []Line {
-	if len(content) == 0 {
-		return nil
-	}
-	parts := strings.Split(content, "\n")
-	if parts[len(parts)-1] == "" {
-		parts = parts[:len(parts)-1]
-	}
-	lines := make([]Line, len(parts))
-	for i, p := range parts {
-		text := strings.TrimSuffix(p, "\r")
-		lines[i] = Line{
-			LineNo: i + 1,
+	var lines []Line
+	for line := range strings.Lines(content) {
+		text := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		lines = append(lines, Line{
+			LineNo: len(lines) + 1,
 			Kind:   classify(text),
 			Text:   text,
-		}
+		})
 	}
 	return lines
 }
