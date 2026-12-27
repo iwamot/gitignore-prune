@@ -1,6 +1,5 @@
 // Package e2e exercises the compiled gitignore-prune binary as a subprocess.
-// Unit and integration tests in other packages call run() directly; these
-// tests build the actual artifact and verify exit codes, stdout/stderr
+// The tests build the actual artifact and verify exit codes, stdout/stderr
 // routing, and on-disk effects through a real os.Exec boundary.
 package e2e
 
