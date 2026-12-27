@@ -44,6 +44,12 @@ Example output:
 Run with --fix to prune entries marked [PRUNE].
 ```
 
+`--fix` removes only the `[PRUNE]` lines. Comments, blank lines, entry order,
+and line endings stay as they are.
+
+Submodules are not read. Run `gitignore-prune` inside the submodule to prune its
+`.gitignore`.
+
 ## Caveat
 
 Run `gitignore-prune` by hand, occasionally — not in pre-commit or CI.
@@ -55,15 +61,6 @@ An entry for a directory that exists but is empty is reported as `[PRUNE]`,
 since git sees no files under it. This is usually a build output directory
 that hasn't been populated yet — the same "intentionally pre-emptive" case
 as above.
-
-## Out of scope
-
-- `.git/info/exclude` is not scanned. It's local-only and never committed,
-  so it doesn't accumulate cruft.
-- Submodules are skipped. Run `gitignore-prune` inside the submodule to
-  prune its `.gitignore`.
-- `--fix` doesn't touch comments, blank lines, entry order, or line
-  endings — only `[PRUNE]` lines are removed.
 
 ## License
 
