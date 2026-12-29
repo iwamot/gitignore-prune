@@ -109,6 +109,7 @@ func TestE2E_unknownFlag(t *testing.T) {
 }
 
 func TestE2E_notInRepo(t *testing.T) {
+	testutil.IsolateGitEnv(t)
 	dir := t.TempDir()
 	r := runBin(t, dir)
 	if r.exitCode != 2 {
