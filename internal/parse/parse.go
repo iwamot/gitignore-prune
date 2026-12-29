@@ -19,10 +19,11 @@ type Line struct {
 
 // Parse splits content into lines and classifies each. Trailing CR is stripped
 // from Text so callers see canonical line content; Parse does not preserve
-// line endings (rewrite.Apply handles that on the original byte stream).
+// line endings (rewrite.Apply handles that on the original byte stream). A
+// byte order mark at the start is no part of the first line, as git reads it.
 func Parse(content string) []Line {
 	var lines []Line
-	for line := range strings.Lines(content) {
+	for line := range strings.Lines(strings.TrimPrefix(content, "\ufeff")) {
 		text := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		lines = append(lines, Line{
 			LineNo: len(lines) + 1,

@@ -47,7 +47,7 @@ func TestReanchorPreservesGitMatching(t *testing.T) {
 	}
 	patterns := []string{
 		"foo", "/foo", "bar/baz", "/bar/baz", "*.log", "cache/", "/tree/", "/tree", "**/foo", "**/baz", "tree/**",
-		"cache/  ", "build/\\ ", "build/\\", "a b/c", "\\#literal", "\\!literal", "missing",
+		"sub", "a", "b/", "\\#x", "[!]x", "s?*", "*", "**", "/", "//", "  ", "cache/  ", "build/\\ ", "build/\\", "a b/c", "\\#literal", "\\!literal", "missing",
 	}
 	matched := 0
 	for _, dir := range append([]string{".", "empty"}, nested...) {
@@ -75,6 +75,40 @@ func TestReanchorPreservesGitMatching(t *testing.T) {
 	}
 	if matched == 0 {
 		t.Fatal("no pattern matched a path")
+	}
+}
+
+// An entry with a "!" takes back the paths that the pattern after it names:
+// those stop being ignored where everything is, and no others.
+func TestNamedIsWhatAnEntryIgnoresOrTakesBack(t *testing.T) {
+	repo := testutil.SetupRepo(t)
+	excludes := filepath.Join(t.TempDir(), "excludes")
+	files := []string{"a", "#a", "!a", "!!a", "!#a", "#", "!", `\a`, "a b"}
+	matched := 0
+	for _, head := range []string{"", "#", "!", "!!", "!#", `\#`, `\!`, "/", "/#", "/!"} {
+		for _, body := range []string{"", "a", "a ", "*", "missing", "[!b]"} {
+			p := head + body
+			if strings.TrimSpace(p) == "" {
+				continue
+			}
+			testutil.WriteFile(t, excludes, "*\n!"+p+"\n")
+			still := ignored(t, repo, excludes, files)
+			testutil.WriteFile(t, excludes, Named("!"+p)+"\n")
+			named := ignored(t, repo, excludes, files)
+			for _, f := range files {
+				if slices.Contains(still, f) == slices.Contains(named, f) {
+					t.Errorf("Named(%q) = %q, which names %q; the entry leaves %q ignored", "!"+p, Named("!"+p), named, still)
+				}
+			}
+			matched += len(named)
+			// Without the "!" an entry is the pattern itself.
+			if !strings.HasPrefix(p, "!") && Named(p) != p {
+				t.Errorf("Named(%q) = %q, want it as it is", p, Named(p))
+			}
+		}
+	}
+	if matched == 0 {
+		t.Fatal("no entry named a path")
 	}
 }
 

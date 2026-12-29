@@ -59,8 +59,8 @@ func ListGitignores(repoRoot string) ([]string, error) {
 // to match any path in the working tree. The pattern is fed to git via a
 // one-line --exclude-from temp file. A single ignored listing combines tracked
 // (-c) and untracked (-o) paths; a hit in either marks the entry as matching,
-// so it stays. A leading "!" is stripped before matching, since
-// negation does not change which paths the pattern names.
+// so it stays. A negated entry is matched by the paths it takes back (see
+// pattern.Named).
 //
 // --exclude-from knows nothing about where the .gitignore lives, so its
 // scope is restored in two parts: git runs in the .gitignore's directory so
@@ -69,7 +69,7 @@ func ListGitignores(repoRoot string) ([]string, error) {
 // patterns from there rather than from the current directory.
 func ShouldPrune(repoRoot, gitignorePath, entryText string) (bool, error) {
 	dir := path.Dir(gitignorePath)
-	probe := pattern.Reanchor(dir, strings.TrimPrefix(entryText, "!"))
+	probe := pattern.Reanchor(dir, pattern.Named(entryText))
 
 	tmp, err := os.CreateTemp("", "gitignore-prune-*.txt")
 	if err != nil {
