@@ -84,6 +84,19 @@ func TestFixListsTheEntriesAndHowManyArePruned(t *testing.T) {
 	})
 }
 
+func TestRenderIsTheSectionsAndThenTheSummary(t *testing.T) {
+	for _, fixed := range []bool{false, true} {
+		checkReports(t, func(groups [][]uint8) bool {
+			files, body, prunable := report(groups)
+			got, want := render(files, fixed), body+summary(prunable, fixed)
+			if got != want {
+				t.Logf("render(fixed = %v):\n%s\nwant:\n%s", fixed, got, want)
+			}
+			return got == want
+		})
+	}
+}
+
 func TestSummarySaysWhatHappenedOrWhatToDo(t *testing.T) {
 	for n := range 4 {
 		check, fix := "No prunable entries found.\n", "No prunable entries found.\n"
