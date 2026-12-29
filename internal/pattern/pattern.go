@@ -10,17 +10,32 @@ import "strings"
 // "." for the root.
 //
 // Git resolves --exclude-from patterns against the repository root, whereas a
-// .gitignore resolves them against its own directory. The two agree for
-// patterns without a directory separator (they match at any depth), so those
-// are returned unchanged; a separator at the beginning or in the middle
-// anchors the pattern, and dir is prepended so that it stays pointed at the
-// same subtree. dir is a path, not a pattern, so the characters Git reads as
-// glob syntax are escaped to name the directory literally.
+// .gitignore resolves them against its own directory, so dir is prepended. A
+// separator at the beginning or in the middle anchors a pattern to that
+// directory; one without matches at any depth below it, which "**" says. dir
+// is a path, not a pattern, so the characters Git reads as glob syntax are
+// escaped to name the directory literally.
 func Reanchor(dir, p string) string {
-	if dir == "." || !anchored(p) {
+	if dir == "." || strings.Trim(trimTrailingSpaces(p), "/") == "" {
 		return p
 	}
-	return "/" + globEscaper.Replace(dir) + "/" + strings.TrimPrefix(p, "/")
+	root := "/" + globEscaper.Replace(dir) + "/"
+	if !anchored(p) {
+		return root + "**/" + p
+	}
+	return root + strings.TrimPrefix(p, "/")
+}
+
+// Named returns the pattern of the paths that entry names, whether it ignores
+// them or, with a leading "!", takes them back. What follows the "!" is a
+// pattern even when it starts with a "#" or another "!", which would make it a
+// comment or a negation if it began a line, so it is escaped.
+func Named(entry string) string {
+	p, negated := strings.CutPrefix(entry, "!")
+	if negated && (strings.HasPrefix(p, "#") || strings.HasPrefix(p, "!")) {
+		return `\` + p
+	}
+	return p
 }
 
 var globEscaper = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)

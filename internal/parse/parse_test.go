@@ -45,6 +45,11 @@ func TestParsePreservesGeneratedLinesAndKinds(t *testing.T) {
 			t.Logf("Parse(%q) = %#v, want %#v", content, got, want)
 			return false
 		}
+		// A byte order mark in front changes nothing.
+		if got := Parse("\ufeff" + content); !slices.Equal(got, want) {
+			t.Logf("Parse(%q) = %#v, want %#v", "\ufeff"+content, got, want)
+			return false
+		}
 		return true
 	}
 	if err := quick.Check(property, &quick.Config{MaxCount: 512, Rand: rand.New(rand.NewSource(1))}); err != nil {
