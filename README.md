@@ -50,6 +50,8 @@ and line endings stay as they are.
 Submodules are not read. Run `gitignore-prune` inside the submodule to prune its
 `.gitignore`.
 
+A `.gitignore` that is a symbolic link is skipped, since Git does not follow it.
+
 ## Caveat
 
 Run `gitignore-prune` by hand, occasionally — not in pre-commit or CI.
