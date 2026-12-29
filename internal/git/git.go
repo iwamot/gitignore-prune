@@ -79,6 +79,10 @@ func gitignorePaths(listing string) []string {
 // so it stays. A negated entry is matched by the paths it takes back (see
 // pattern.Named).
 //
+// Git lists files, so a directory it cannot open looks like an empty one, and
+// only a warning tells them apart. An entry that matches nothing is then asked
+// about again by directory, and stays if it names one git could not open.
+//
 // --exclude-from knows nothing about where the .gitignore lives, so its
 // scope is restored in two parts: git runs in the .gitignore's directory so
 // that only paths below it are listed, and the pattern is reanchored to the
@@ -101,10 +105,67 @@ func ShouldPrune(repoRoot, gitignorePath, entryText string) (bool, error) {
 		return false, fmt.Errorf("close temp: %w", err)
 	}
 
-	out, err := exec.Command("git", "-C", filepath.Join(repoRoot, filepath.FromSlash(dir)),
-		"ls-files", "-c", "-o", "-i", "--exclude-from="+tmp.Name()).Output()
+	in := filepath.Join(repoRoot, filepath.FromSlash(dir))
+	listed, warnings, err := listIgnored(in, tmp.Name(), "-c", "-o")
 	if err != nil {
 		return false, failed("git ls-files -c -o", err)
 	}
-	return len(bytes.TrimSpace(out)) == 0, nil
+	if listed != "" {
+		return false, nil
+	}
+	closed := unopened(warnings)
+	if len(closed) == 0 {
+		return true, nil
+	}
+	listed, _, err = listIgnored(in, tmp.Name(), "-o", "--directory", "--full-name")
+	if err != nil {
+		return false, failed("git ls-files -o --directory", err)
+	}
+	return !holdsAny(listed, closed), nil
+}
+
+// listIgnored lists, NUL-separated, what the patterns in the file excludeFrom
+// match in and below dir, along with what git printed on stderr. Git
+// translates its warnings, so the locale is set to the one unopened reads.
+func listIgnored(dir, excludeFrom string, options ...string) (listed, warnings string, err error) {
+	args := append([]string{"-C", dir, "ls-files", "-z", "-i", "--exclude-from=" + excludeFrom}, options...)
+	cmd := exec.Command("git", args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		// Output leaves this empty when stderr is collected elsewhere.
+		ee.Stderr = stderr.Bytes()
+	}
+	return string(out), stderr.String(), err
+}
+
+// unopened returns the directories that git, by its untranslated warnings,
+// could not open, each relative to the repository root and with a slash at
+// the end. Every other line is left alone.
+func unopened(warnings string) []string {
+	var dirs []string
+	for line := range strings.Lines(warnings) {
+		rest, ok := strings.CutPrefix(line, "warning: could not open directory '")
+		if !ok {
+			continue
+		}
+		// The path may hold a quote; the reason after it does not.
+		if end := strings.LastIndex(rest, "': "); end >= 0 {
+			dirs = append(dirs, rest[:end])
+		}
+	}
+	return dirs
+}
+
+// holdsAny reports whether a directory in the NUL-separated listing is one of
+// dirs or has one of them below it. Directories end with a slash in both.
+func holdsAny(listing string, dirs []string) bool {
+	for listed := range strings.SplitSeq(listing, "\x00") {
+		if strings.HasSuffix(listed, "/") && slices.ContainsFunc(dirs, func(d string) bool { return strings.HasPrefix(d, listed) }) {
+			return true
+		}
+	}
+	return false
 }
