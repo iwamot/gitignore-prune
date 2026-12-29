@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -137,6 +139,10 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	for _, relPath := range paths {
 		absPath := filepath.Join(repoRoot, relPath)
 		contentBytes, err := os.ReadFile(absPath)
+		if errors.Is(err, fs.ErrNotExist) {
+			// Deleted but still tracked, or left out by a sparse checkout.
+			continue
+		}
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitUsage

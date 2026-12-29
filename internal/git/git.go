@@ -34,24 +34,28 @@ func RepoRoot(path string) (string, error) {
 // repository .gitignores are excluded automatically: their files live in
 // the inner index, and the untracked walk lists an inner repository as a
 // single directory without entering it. The listing is read NUL-separated
-// because the line-based form quotes paths with non-ASCII or special
-// bytes, and sorted because git prints untracked paths before tracked ones.
+// because the line-based form quotes paths with non-ASCII or special bytes.
+// A tracked one that is missing from the working tree is still listed.
 func ListGitignores(repoRoot string) ([]string, error) {
 	out, err := exec.Command("git", "-C", repoRoot, "ls-files", "-z", "-c", "-o", "--exclude-standard").Output()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files: %w", err)
 	}
+	return gitignorePaths(string(out)), nil
+}
+
+// gitignorePaths picks the .gitignores out of a NUL-separated listing, each
+// once and in path order. git prints untracked paths before tracked ones, and
+// a path in a merge conflict once for every side of it.
+func gitignorePaths(listing string) []string {
 	var paths []string
-	for line := range strings.SplitSeq(string(out), "\x00") {
-		if line == "" {
-			continue
-		}
-		if filepath.Base(line) == ".gitignore" {
-			paths = append(paths, line)
+	for p := range strings.SplitSeq(listing, "\x00") {
+		if path.Base(p) == ".gitignore" {
+			paths = append(paths, p)
 		}
 	}
 	slices.Sort(paths)
-	return paths, nil
+	return slices.Compact(paths)
 }
 
 // ShouldPrune reports whether entryText, an entry of the .gitignore at
