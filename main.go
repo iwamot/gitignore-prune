@@ -95,6 +95,26 @@ func resolveVersion(injected string, info *debug.BuildInfo) string {
 	return injected
 }
 
+// overwrite puts content, which is no longer than what the file holds, in the
+// place of it. The file is cut to length after the write and not emptied
+// before it, so that a full disk cannot leave it with nothing: writing over
+// what is there needs no new space.
+func overwrite(path, content string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Truncate(int64(len(content))); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -179,7 +199,7 @@ func run(argv []string, stdout, stderr io.Writer) int {
 				continue
 			}
 			newContent := rewrite.Apply(w.content, w.drop)
-			if err := os.WriteFile(w.absPath, []byte(newContent), 0o644); err != nil {
+			if err := overwrite(w.absPath, newContent); err != nil {
 				fmt.Fprintln(stderr, err)
 				return exitUsage
 			}
