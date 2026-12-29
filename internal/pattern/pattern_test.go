@@ -32,49 +32,67 @@ func ignored(t *testing.T, repo, excludes string, candidates []string) []string 
 
 // Git names the same paths for a pattern in the .gitignore of a directory as
 // it does, under that directory, for the reanchored pattern read from the
-// repository root.
+// repository root. The patterns are every head before every core, and the
+// tree holds something that most of them name.
 func TestReanchorPreservesGitMatching(t *testing.T) {
-	repo := testutil.SetupRepo(t)
-	excludes := filepath.Join(t.TempDir(), "excludes")
-	files := []string{"foo", "app.log", "bar/baz", "build/root", "tree/root", "a b/c", "#literal", "!literal", "build/ "}
+	heads := []string{"", `\!`, `\#`, `\`, "/", "//", "**/", "*/", " "}
+	cores := []string{
+		"", "a.log", "*.log", "A.log", "?.log", "[ab].log", "[!b].log", "a.log/", "a.log ", "a.log\t", "a.log #c",
+		"b", "b/", "b/c", "b/*", "b/**", "b/**/a.log", "b//c", "b/../a.log", "./a.log", "c/", "d/d", "d/d/",
+		"#x", "!x", `x\ y`, "x y", "sp", "sp ", `sp\ `, `sp\`, "[x]", `\[x\]`, "[[]x]", `back\\slash`, `star\*`,
+		"-dash", ".hid", "日本", "日*", "tab\t", `q"q`, "*", "**", "/", "  ", "missing", "[", "a[",
+	}
+	// Every directory holds these, the root among them.
+	names := []string{
+		"a.log", "T.log", "b/a.log", "b/c/a.log", "d/d/f", "#x", "!x", " a.log", "x y", "sp", "sp ", "[x]", `back\slash`,
+		"star*", "-dash", ".hid", "日本/f", "tab\t", `q"q`, "c",
+	}
 	// Directory names that Git would read as glob syntax, a comment or a
 	// negation if the directory were written into a pattern as it is.
-	nested := []string{"sub", "a/b", "[ab]", `a\b`, "a?c", "s*", "#x", "!x"}
-	for _, dir := range nested {
-		for _, name := range []string{"deep/foo", "deep/app.log", "bar/baz", "deep/build/item", "tree/child", "a b/c", "deep/cache/item", "build/ "} {
-			files = append(files, dir+"/"+name)
-		}
-	}
-	patterns := []string{
-		"foo", "/foo", "bar/baz", "/bar/baz", "*.log", "cache/", "/tree/", "/tree", "**/foo", "**/baz", "tree/**",
-		"sub", "a", "b/", "\\#x", "[!]x", "s?*", "*", "**", "/", "//", "  ", "cache/  ", "build/\\ ", "build/\\", "a b/c", "\\#literal", "\\!literal", "missing",
-	}
-	matched := 0
-	for _, dir := range append([]string{".", "empty"}, nested...) {
-		var under []string
-		for _, name := range append(files, path.Join(dir, ".gitignore")) {
-			if dir == "." || strings.HasPrefix(name, dir+"/") {
-				under = append(under, name)
+	dirs := []string{".", "empty", "b", "b/c", "[ab]", `a\b`, "a?c", "s*", "#x", "!x", "é d", "tr "}
+	var patterns []string
+	for _, head := range heads {
+		for _, core := range cores {
+			// Named leaves no pattern that begins with these.
+			if p := head + core; !strings.HasPrefix(p, "!") && !strings.HasPrefix(p, "#") {
+				patterns = append(patterns, p)
 			}
 		}
-		ignore := filepath.Join(repo, filepath.FromSlash(dir), ".gitignore")
-		for _, p := range patterns {
-			testutil.WriteFile(t, ignore, p+"\n")
-			want := ignored(t, repo, os.DevNull, under)
-			if err := os.Remove(ignore); err != nil {
-				t.Fatal(err)
-			}
-
-			reanchored := Reanchor(dir, p)
-			testutil.WriteFile(t, excludes, reanchored+"\n")
-			if got := ignored(t, repo, excludes, under); !slices.Equal(got, want) {
-				t.Errorf("Reanchor(%q, %q) = %q, which names %q, want %q", dir, p, reanchored, got, want)
-			}
-			matched += len(want)
-		}
 	}
-	if matched == 0 {
-		t.Fatal("no pattern matched a path")
+	slices.Sort(patterns)
+	patterns = slices.Compact(patterns)
+	testutil.IsolateGitEnv(t)
+	for _, dir := range dirs {
+		t.Run(dir, func(t *testing.T) {
+			t.Parallel()
+			repo := testutil.SetupRepo(t)
+			excludes := filepath.Join(t.TempDir(), "excludes")
+			var candidates []string
+			for _, name := range names {
+				if dir != "empty" {
+					candidates = append(candidates, path.Join(dir, name))
+				}
+			}
+			candidates = append(candidates, path.Join(dir, ".gitignore"))
+			ignore := filepath.Join(repo, filepath.FromSlash(dir), ".gitignore")
+			matched := 0
+			for _, p := range patterns {
+				testutil.WriteFile(t, ignore, p+"\n")
+				want := ignored(t, repo, os.DevNull, candidates)
+				if err := os.Remove(ignore); err != nil {
+					t.Fatal(err)
+				}
+				reanchored := Reanchor(dir, p)
+				testutil.WriteFile(t, excludes, reanchored+"\n")
+				if got := ignored(t, repo, excludes, candidates); !slices.Equal(got, want) {
+					t.Errorf("Reanchor(%q, %q) = %q, which names %q, want %q", dir, p, reanchored, got, want)
+				}
+				matched += len(want)
+			}
+			if matched == 0 {
+				t.Fatal("no pattern matched a path")
+			}
+		})
 	}
 }
 
