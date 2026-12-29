@@ -5,6 +5,7 @@ package git
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,11 +17,23 @@ import (
 	"github.com/iwamot/gitignore-prune/internal/pattern"
 )
 
+// failed words why command failed. When git ran and said why, its own words
+// are the error: they tell a directory outside any repository from one that
+// belongs to another user, and carry git's advice on what to do about it.
+func failed(command string, err error) error {
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		if said := strings.TrimSpace(string(ee.Stderr)); said != "" {
+			return fmt.Errorf("%s: %s", command, said)
+		}
+	}
+	return fmt.Errorf("%s: %w", command, err)
+}
+
 // RepoRoot returns the absolute path of the working tree root containing path.
 func RepoRoot(path string) (string, error) {
 	out, err := exec.Command("git", "-C", path, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		return "", fmt.Errorf("git rev-parse --show-toplevel: %w", err)
+		return "", failed("git rev-parse --show-toplevel", err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -39,7 +52,7 @@ func RepoRoot(path string) (string, error) {
 func ListGitignores(repoRoot string) ([]string, error) {
 	out, err := exec.Command("git", "-C", repoRoot, "ls-files", "-z", "-c", "-o", "--exclude-standard").Output()
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %w", err)
+		return nil, failed("git ls-files", err)
 	}
 	return gitignorePaths(string(out)), nil
 }
@@ -91,7 +104,7 @@ func ShouldPrune(repoRoot, gitignorePath, entryText string) (bool, error) {
 	out, err := exec.Command("git", "-C", filepath.Join(repoRoot, filepath.FromSlash(dir)),
 		"ls-files", "-c", "-o", "-i", "--exclude-from="+tmp.Name()).Output()
 	if err != nil {
-		return false, fmt.Errorf("git ls-files -c -o: %w", err)
+		return false, failed("git ls-files -c -o", err)
 	}
 	return len(bytes.TrimSpace(out)) == 0, nil
 }
