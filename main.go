@@ -138,11 +138,22 @@ func run(argv []string, stdout, stderr io.Writer) int {
 
 	for _, relPath := range paths {
 		absPath := filepath.Join(repoRoot, relPath)
-		contentBytes, err := os.ReadFile(absPath)
+		info, err := os.Lstat(absPath)
 		if errors.Is(err, fs.ErrNotExist) {
 			// Deleted but still tracked, or left out by a sparse checkout.
 			continue
 		}
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitUsage
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			// Git does not follow a .gitignore that is a symbolic link, so
+			// its entries ignore nothing here, and the file it leads to may
+			// belong to something outside the repository.
+			continue
+		}
+		contentBytes, err := os.ReadFile(absPath)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitUsage
