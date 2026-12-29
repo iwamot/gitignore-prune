@@ -64,6 +64,9 @@ since git sees no files under it. This is usually a build output directory
 that hasn't been populated yet — the same "intentionally pre-emptive" case
 as above.
 
+An entry for a directory that Git has no permission to open is kept, but one for
+something inside it, such as `data/*`, is reported as `[PRUNE]`.
+
 ## License
 
 MIT
