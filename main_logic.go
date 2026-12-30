@@ -118,11 +118,12 @@ func unlessMissing(err error) error {
 	return err
 }
 
-// readByGit reports whether git reads a .gitignore of this mode. It does not
-// follow one that is a symbolic link, so its entries ignore nothing there, and
-// the file it leads to may belong to something outside the repository.
+// readByGit reports whether git takes entries from a .gitignore of this mode,
+// which it does from a regular file alone. It does not follow one that is a
+// symbolic link, and the file it leads to may belong to something outside the
+// repository.
 func readByGit(mode fs.FileMode) bool {
-	return mode&fs.ModeSymlink == 0
+	return mode.IsRegular()
 }
 
 func hasPrunes(f inspected) bool {
