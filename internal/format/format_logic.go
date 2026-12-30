@@ -36,34 +36,45 @@ func Fix(files []FileResult) string {
 }
 
 func render(files []FileResult, fixed bool) string {
+	var parts []string
+	for _, f := range files {
+		parts = append(parts, section(f))
+	}
+	return strings.Join(append(parts, summary(pruneCount(files), fixed)), "\n")
+}
+
+// section is the heading of a file and a line for each of its entries.
+func section(f FileResult) string {
 	var sb strings.Builder
-	pruneCount := 0
-	for i, f := range files {
-		if i > 0 {
-			sb.WriteString("\n")
+	fmt.Fprintf(&sb, "=== %s (%d %s) ===\n", f.Path, len(f.Entries), entryWord(len(f.Entries)))
+	for _, e := range f.Entries {
+		label := "[KEEP]"
+		if e.Status == Prune {
+			label = "[PRUNE]"
 		}
-		fmt.Fprintf(&sb, "=== %s (%d %s) ===\n", f.Path, len(f.Entries), entryWord(len(f.Entries)))
-		for _, e := range f.Entries {
-			label := "[KEEP]"
-			if e.Status == Prune {
-				label = "[PRUNE]"
-				pruneCount++
-			}
-			fmt.Fprintf(&sb, "%-8s%s\n", label, e.Text)
-		}
+		fmt.Fprintf(&sb, "%-8s%s\n", label, e.Text)
 	}
-	if len(files) > 0 {
-		sb.WriteString("\n")
-	}
-	sb.WriteString(summary(pruneCount, fixed))
 	return sb.String()
 }
 
-func summary(pruneCount int, fixed bool) string {
-	if fixed && pruneCount > 0 {
-		return fmt.Sprintf("Pruned %d %s.\n", pruneCount, entryWord(pruneCount))
+// pruneCount is how many entries of all the files are to prune.
+func pruneCount(files []FileResult) int {
+	count := 0
+	for _, f := range files {
+		for _, e := range f.Entries {
+			if e.Status == Prune {
+				count++
+			}
+		}
 	}
-	if pruneCount > 0 {
+	return count
+}
+
+func summary(pruned int, fixed bool) string {
+	if fixed && pruned > 0 {
+		return fmt.Sprintf("Pruned %d %s.\n", pruned, entryWord(pruned))
+	}
+	if pruned > 0 {
 		return "Run with --fix to prune entries marked [PRUNE].\n"
 	}
 	return "No prunable entries found.\n"

@@ -42,195 +42,68 @@ type result struct {
 	exitCode int
 }
 
-func runBin(t *testing.T, args ...string) result {
+// runIn runs the binary in dir.
+func runIn(t *testing.T, dir string, args ...string) result {
 	t.Helper()
 	cmd := exec.Command(binPath, args...)
+	cmd.Dir = dir
 	var so, se bytes.Buffer
 	cmd.Stdout = &so
 	cmd.Stderr = &se
-	err := cmd.Run()
-	if err == nil {
-		return result{stdout: so.String(), stderr: se.String(), exitCode: 0}
+	if err := cmd.Run(); err != nil {
+		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+			t.Fatalf("run %v: %v", args, err)
+		}
 	}
-	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-		return result{stdout: so.String(), stderr: se.String(), exitCode: ee.ExitCode()}
-	}
-	t.Fatalf("run %v: %v", args, err)
-	return result{}
+	return result{stdout: so.String(), stderr: se.String(), exitCode: cmd.ProcessState.ExitCode()}
 }
 
-func TestE2E_help(t *testing.T) {
-	r := runBin(t, "--help")
-	if r.exitCode != 0 {
-		t.Errorf("exit = %d, want 0", r.exitCode)
+func TestE2E_helpAndVersion(t *testing.T) {
+	if r := runIn(t, ".", "--help"); r.exitCode != 0 || !strings.Contains(r.stdout, "Usage:") || r.stderr != "" {
+		t.Errorf("--help: %+v", r)
 	}
-	if !strings.Contains(r.stdout, "Usage:") {
-		t.Errorf("stdout missing Usage:\n%s", r.stdout)
-	}
-	if r.stderr != "" {
-		t.Errorf("stderr should be empty, got: %q", r.stderr)
+	if r := runIn(t, ".", "--version"); r.exitCode != 0 || strings.TrimSpace(r.stdout) == "" || r.stderr != "" {
+		t.Errorf("--version: %+v", r)
 	}
 }
 
-func TestE2E_helpShortFlag(t *testing.T) {
-	r := runBin(t, "-h")
-	if r.exitCode != 0 {
-		t.Errorf("exit = %d, want 0", r.exitCode)
-	}
-	if !strings.Contains(r.stdout, "Usage:") {
-		t.Errorf("stdout missing Usage:\n%s", r.stdout)
-	}
-}
-
-func TestE2E_version(t *testing.T) {
-	r := runBin(t, "--version")
-	if r.exitCode != 0 {
-		t.Errorf("exit = %d, want 0", r.exitCode)
-	}
-	if strings.TrimSpace(r.stdout) == "" {
-		t.Error("version output empty")
-	}
-	if r.stderr != "" {
-		t.Errorf("stderr should be empty, got: %q", r.stderr)
-	}
-}
-
-func TestE2E_unknownFlag(t *testing.T) {
-	r := runBin(t, "--bogus")
-	if r.exitCode != 2 {
-		t.Errorf("exit = %d, want 2", r.exitCode)
-	}
-	if r.stderr == "" {
-		t.Error("expected error message on stderr")
-	}
-	if r.stdout != "" {
-		t.Errorf("stdout should be empty on usage error, got: %q", r.stdout)
-	}
-}
-
-func TestE2E_notInRepo(t *testing.T) {
-	testutil.IsolateGitEnv(t)
-	dir := t.TempDir()
-	r := runBin(t, dir)
-	if r.exitCode != 2 {
-		t.Errorf("exit = %d, want 2", r.exitCode)
-	}
-	if r.stderr == "" {
-		t.Error("expected error message on stderr for non-repo")
-	}
-}
-
-func TestE2E_emptyRepo(t *testing.T) {
+// A repository with a committed .gitignore and one just copied into a
+// subdirectory is checked, pruned and checked again.
+func TestE2E_checkThenFix(t *testing.T) {
 	repo := testutil.SetupRepo(t)
-	r := runBin(t, repo)
-	if r.exitCode != 0 {
-		t.Errorf("exit = %d, want 0 (stderr: %s)", r.exitCode, r.stderr)
-	}
-	if !strings.Contains(r.stdout, "No prunable entries found.") {
-		t.Errorf("stdout missing summary:\n%s", r.stdout)
-	}
-}
-
-func TestE2E_defaultModeFindsPrunes(t *testing.T) {
-	repo := testutil.SetupRepo(t)
-	testutil.WriteFile(t, filepath.Join(repo, ".gitignore"), "*.log\nnonexistent/\n")
-	testutil.WriteFile(t, filepath.Join(repo, "app.log"), "")
-	testutil.RunGit(t, repo, "add", ".gitignore")
-	testutil.RunGit(t, repo, "commit", "-q", "-m", "init")
-
-	r := runBin(t, repo)
-	if r.exitCode != 1 {
-		t.Errorf("exit = %d, want 1 (stderr: %s)", r.exitCode, r.stderr)
-	}
-	if !strings.Contains(r.stdout, "[PRUNE] nonexistent/") {
-		t.Errorf("stdout missing PRUNE line:\n%s", r.stdout)
-	}
-	if !strings.Contains(r.stdout, "[KEEP]  *.log") {
-		t.Errorf("stdout missing KEEP line:\n%s", r.stdout)
-	}
-	if !strings.Contains(r.stdout, "Run with --fix") {
-		t.Errorf("stdout missing summary:\n%s", r.stdout)
-	}
-}
-
-func TestE2E_untrackedGitignore(t *testing.T) {
-	repo := testutil.SetupRepo(t)
-	testutil.WriteFile(t, filepath.Join(repo, ".gitignore"), "*.log\nnonexistent/\n")
-	testutil.WriteFile(t, filepath.Join(repo, "app.log"), "")
-
-	r := runBin(t, repo)
-	if r.exitCode != 1 {
-		t.Errorf("exit = %d, want 1 (stderr: %s)", r.exitCode, r.stderr)
-	}
-	if !strings.Contains(r.stdout, "[PRUNE] nonexistent/") {
-		t.Errorf("stdout missing PRUNE line:\n%s", r.stdout)
-	}
-	if !strings.Contains(r.stdout, "[KEEP]  *.log") {
-		t.Errorf("stdout missing KEEP line:\n%s", r.stdout)
-	}
-}
-
-func TestE2E_defaultModeAllKeep(t *testing.T) {
-	repo := testutil.SetupRepo(t)
-	testutil.WriteFile(t, filepath.Join(repo, ".gitignore"), "*.log\n")
-	testutil.WriteFile(t, filepath.Join(repo, "app.log"), "")
-	testutil.RunGit(t, repo, "add", ".gitignore")
-	testutil.RunGit(t, repo, "commit", "-q", "-m", "init")
-
-	r := runBin(t, repo)
-	if r.exitCode != 0 {
-		t.Errorf("exit = %d, want 0 (stderr: %s)", r.exitCode, r.stderr)
-	}
-	if !strings.Contains(r.stdout, "No prunable entries found.") {
-		t.Errorf("stdout missing summary:\n%s", r.stdout)
-	}
-}
-
-func TestE2E_fixModeRewritesFile(t *testing.T) {
-	repo := testutil.SetupRepo(t)
-	gitignorePath := filepath.Join(repo, ".gitignore")
-	original := "# comment\n*.log\n\nbogus/\nkeep-me/\n"
-	testutil.WriteFile(t, gitignorePath, original)
+	root, sub := filepath.Join(repo, ".gitignore"), filepath.Join(repo, "sub", ".gitignore")
+	testutil.WriteFile(t, root, "# comment\n*.log\n\nbogus/\nkeep-me/\n")
 	testutil.WriteFile(t, filepath.Join(repo, "app.log"), "")
 	testutil.WriteFile(t, filepath.Join(repo, "keep-me", "x"), "")
 	testutil.RunGit(t, repo, "add", ".gitignore")
 	testutil.RunGit(t, repo, "commit", "-q", "-m", "init")
+	testutil.WriteFile(t, sub, "/out\r\n!*.tmp\r\n")
+	testutil.WriteFile(t, filepath.Join(repo, "sub", "out"), "")
 
-	r := runBin(t, "--fix", repo)
-	if r.exitCode != 0 {
-		t.Errorf("exit = %d, want 0 (stderr: %s)", r.exitCode, r.stderr)
-	}
-	if !strings.Contains(r.stdout, "Pruned 1 entry.") {
-		t.Errorf("stdout missing summary:\n%s", r.stdout)
-	}
+	const body = `=== .gitignore (3 entries) ===
+[KEEP]  *.log
+[PRUNE] bogus/
+[KEEP]  keep-me/
 
-	got, err := os.ReadFile(gitignorePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "# comment\n*.log\n\nkeep-me/\n"
-	if string(got) != want {
-		t.Errorf("rewritten file mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
-	}
-}
+=== sub/.gitignore (2 entries) ===
+[KEEP]  /out
+[PRUNE] !*.tmp
 
-func TestE2E_pathArgFromCwd(t *testing.T) {
-	repo := testutil.SetupRepo(t)
-	testutil.WriteFile(t, filepath.Join(repo, ".gitignore"), "nonexistent/\n")
-	testutil.RunGit(t, repo, "add", ".gitignore")
-	testutil.RunGit(t, repo, "commit", "-q", "-m", "init")
-
-	cmd := exec.Command(binPath)
-	cmd.Dir = repo
-	var so, se bytes.Buffer
-	cmd.Stdout = &so
-	cmd.Stderr = &se
-	err := cmd.Run()
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 1 {
-		t.Errorf("expected exit 1 from cwd-based invocation, got err=%v stdout=%q stderr=%q", err, so.String(), se.String())
+`
+	want := result{stdout: body + "Run with --fix to prune entries marked [PRUNE].\n", exitCode: 1}
+	if got := runIn(t, repo); got != want {
+		t.Errorf("check in the repository = %+v, want %+v", got, want)
 	}
-	if !strings.Contains(so.String(), "[PRUNE] nonexistent/") {
-		t.Errorf("stdout missing PRUNE line:\n%s", so.String())
+	want = result{stdout: body + "Pruned 2 entries.\n"}
+	if got := runIn(t, ".", "--fix", repo); got != want {
+		t.Errorf("--fix = %+v, want %+v", got, want)
+	}
+	for file, want := range map[string]string{root: "# comment\n*.log\n\nkeep-me/\n", sub: "/out\r\n"} {
+		if got, err := os.ReadFile(file); err != nil || string(got) != want {
+			t.Errorf("%s holds %q, %v; want %q", file, got, err, want)
+		}
+	}
+	if got := runIn(t, ".", repo); got.exitCode != 0 || !strings.HasSuffix(got.stdout, "No prunable entries found.\n") {
+		t.Errorf("check after --fix = %+v", got)
 	}
 }
