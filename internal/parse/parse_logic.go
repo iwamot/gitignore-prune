@@ -42,8 +42,10 @@ func Entries(content string) []Line {
 	return slices.DeleteFunc(Parse(content), func(l Line) bool { return l.Kind != KindEntry })
 }
 
+// classify tells what a line is to git, to which only spaces are blank: a line
+// of a tab is a pattern.
 func classify(text string) Kind {
-	if strings.TrimSpace(text) == "" {
+	if strings.Trim(text, " ") == "" {
 		return KindBlank
 	}
 	if strings.HasPrefix(text, "#") {

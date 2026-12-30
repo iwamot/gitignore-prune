@@ -57,8 +57,11 @@ func TestClassify(t *testing.T) {
 	}{
 		{"", KindBlank},
 		{" ", KindBlank},
-		{" \t ", KindBlank},
-		{"\u2003", KindBlank},
+		{"   ", KindBlank},
+		// Git takes no other white space for blank.
+		{"\t", KindEntry},
+		{" \t ", KindEntry},
+		{"\u2003", KindEntry},
 		{"#", KindComment},
 		{"# *.log", KindComment},
 		{"##", KindComment},

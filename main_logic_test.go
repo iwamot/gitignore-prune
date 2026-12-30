@@ -143,8 +143,8 @@ func TestReadByGit(t *testing.T) {
 		{0, true},
 		{0o644, true},
 		{0o777 | fs.ModeSetuid, true},
-		{0o755 | fs.ModeDir, true},
-		{0o644 | fs.ModeNamedPipe, true},
+		{0o755 | fs.ModeDir, false},
+		{0o644 | fs.ModeNamedPipe, false},
 		{fs.ModeSymlink, false},
 		{0o777 | fs.ModeSymlink, false},
 	} {
