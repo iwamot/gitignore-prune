@@ -1,7 +1,10 @@
 // Package parse classifies lines of a .gitignore file into blank, comment, or entry.
 package parse
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type Kind int
 
@@ -32,6 +35,11 @@ func Parse(content string) []Line {
 		})
 	}
 	return lines
+}
+
+// Entries is the lines of content that are entries.
+func Entries(content string) []Line {
+	return slices.DeleteFunc(Parse(content), func(l Line) bool { return l.Kind != KindEntry })
 }
 
 func classify(text string) Kind {

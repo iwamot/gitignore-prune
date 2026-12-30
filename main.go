@@ -1,28 +1,15 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"strings"
 
-	"github.com/iwamot/gitignore-prune/internal/format"
 	"github.com/iwamot/gitignore-prune/internal/git"
 	"github.com/iwamot/gitignore-prune/internal/parse"
-	"github.com/iwamot/gitignore-prune/internal/rewrite"
 )
-
-const (
-	exitOK          = 0
-	exitPrunesFound = 1
-	exitUsage       = 2
-)
-
-const devVersion = "0.0.0-dev"
 
 var version = devVersion
 
@@ -40,59 +27,113 @@ Exit codes:
   2  usage error, or path is not inside a git repository
 `
 
-type cliArgs struct {
-	showHelp    bool
-	showVersion bool
-	fix         bool
-	path        string
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func parseArgs(argv []string) (cliArgs, error) {
-	a := cliArgs{path: "."}
-	pathSet := false
-	for _, arg := range argv {
-		switch arg {
-		case "-h", "--help":
-			a.showHelp = true
-		case "-v", "--version":
-			a.showVersion = true
-		case "--fix":
-			a.fix = true
-		default:
-			if len(arg) > 0 && arg[0] == '-' {
-				return cliArgs{}, fmt.Errorf("unknown flag: %s", arg)
-			}
-			if pathSet {
-				return cliArgs{}, fmt.Errorf("multiple paths given")
-			}
-			a.path = arg
-			pathSet = true
+func run(argv []string, stdout, stderr io.Writer) int {
+	a, err := parseArgs(argv)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	info, _ := debug.ReadBuildInfo()
+	if text := infoText(a, resolveVersion(version, info)); text != "" {
+		fmt.Fprint(stdout, text)
+		return exitOK
+	}
+
+	files, err := inspectRepo(a.path)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return exitUsage
+	}
+	if a.fix {
+		if err := overwriteAll(replacements(files)); err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitUsage
 		}
 	}
-	return a, nil
+	fmt.Fprint(stdout, report(files, a.fix))
+	return exitCode(files, a.fix)
 }
 
-// resolveVersion picks the most authoritative version string available.
-//
-// Priority:
-//  1. injected (set via `-ldflags '-X main.version=...'` during a GoReleaser
-//     build) when it differs from devVersion.
-//  2. info.Main.Version when present and not "(devel)" or "" — this is what
-//     `go install module@vX.Y.Z` records, even though ldflags don't apply.
-//     Its leading "v" is dropped, so every way of installing prints the
-//     version as GoReleaser and the Homebrew cask spell it.
-//  3. injected (devVersion) as the final fallback.
-func resolveVersion(injected string, info *debug.BuildInfo) string {
-	if injected != devVersion {
-		return injected
+// inspectRepo inspects every .gitignore of the repository containing path.
+func inspectRepo(path string) ([]inspected, error) {
+	repoRoot, err := git.RepoRoot(path)
+	if err != nil {
+		return nil, err
 	}
-	if info != nil {
-		v := info.Main.Version
-		if v != "" && v != "(devel)" {
-			return strings.TrimPrefix(v, "v")
+	relPaths, err := git.ListGitignores(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	var files []inspected
+	for _, relPath := range relPaths {
+		file, found, err := inspectFile(repoRoot, relPath)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			files = append(files, file)
 		}
 	}
-	return injected
+	return files, nil
+}
+
+// inspectFile inspects the .gitignore at relPath. found is false when git reads
+// none there.
+func inspectFile(repoRoot, relPath string) (file inspected, found bool, err error) {
+	absPath := filepath.Join(repoRoot, relPath)
+	content, found, err := readGitignore(absPath)
+	if err != nil || !found {
+		return inspected{}, false, err
+	}
+	entries, err := inspectEntries(repoRoot, relPath, content)
+	if err != nil {
+		return inspected{}, false, err
+	}
+	return inspected{path: relPath, absPath: absPath, content: content, entries: entries}, true, nil
+}
+
+// readGitignore reads the .gitignore at path. found is false when git reads
+// none there.
+func readGitignore(path string) (content string, found bool, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", false, unlessMissing(err)
+	}
+	if !readByGit(info.Mode()) {
+		return "", false, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", false, err
+	}
+	return string(b), true, nil
+}
+
+// inspectEntries asks git about every entry in content, which is what the
+// .gitignore at relPath holds.
+func inspectEntries(repoRoot, relPath, content string) ([]entry, error) {
+	var entries []entry
+	for _, line := range parse.Entries(content) {
+		prune, err := git.ShouldPrune(repoRoot, relPath, line.Text)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry{line: line, prune: prune})
+	}
+	return entries, nil
+}
+
+func overwriteAll(rs []replacement) error {
+	for _, r := range rs {
+		if err := overwrite(r.absPath, r.content); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // overwrite puts content, which is no longer than what the file holds, in the
@@ -104,124 +145,14 @@ func overwrite(path, content string) error {
 	if err != nil {
 		return err
 	}
+	// After the Close below this one does nothing, and after a failure the
+	// failure is what there is to report.
+	defer f.Close()
 	if _, err := f.WriteString(content); err != nil {
-		f.Close()
 		return err
 	}
 	if err := f.Truncate(int64(len(content))); err != nil {
-		f.Close()
 		return err
 	}
 	return f.Close()
-}
-
-func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
-}
-
-func run(argv []string, stdout, stderr io.Writer) int {
-	a, err := parseArgs(argv)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitUsage
-	}
-	if a.showHelp {
-		fmt.Fprint(stdout, helpText)
-		return exitOK
-	}
-	if a.showVersion {
-		info, _ := debug.ReadBuildInfo()
-		fmt.Fprintln(stdout, resolveVersion(version, info))
-		return exitOK
-	}
-
-	repoRoot, err := git.RepoRoot(a.path)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitUsage
-	}
-
-	paths, err := git.ListGitignores(repoRoot)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitUsage
-	}
-
-	type fileWork struct {
-		absPath string
-		content string
-		drop    map[int]bool
-	}
-	var fileResults []format.FileResult
-	var works []fileWork
-	pruneCount := 0
-
-	for _, relPath := range paths {
-		absPath := filepath.Join(repoRoot, relPath)
-		info, err := os.Lstat(absPath)
-		if errors.Is(err, fs.ErrNotExist) {
-			// Deleted but still tracked, or left out by a sparse checkout.
-			continue
-		}
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return exitUsage
-		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			// Git does not follow a .gitignore that is a symbolic link, so
-			// its entries ignore nothing here, and the file it leads to may
-			// belong to something outside the repository.
-			continue
-		}
-		contentBytes, err := os.ReadFile(absPath)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return exitUsage
-		}
-		content := string(contentBytes)
-
-		var entries []format.Entry
-		drop := map[int]bool{}
-		for _, ln := range parse.Parse(content) {
-			if ln.Kind != parse.KindEntry {
-				continue
-			}
-			shouldPrune, err := git.ShouldPrune(repoRoot, relPath, ln.Text)
-			if err != nil {
-				fmt.Fprintln(stderr, err)
-				return exitUsage
-			}
-			status := format.Keep
-			if shouldPrune {
-				status = format.Prune
-				drop[ln.LineNo] = true
-				pruneCount++
-			}
-			entries = append(entries, format.Entry{Status: status, Text: ln.Text})
-		}
-
-		fileResults = append(fileResults, format.FileResult{Path: relPath, Entries: entries})
-		works = append(works, fileWork{absPath: absPath, content: content, drop: drop})
-	}
-
-	if a.fix {
-		for _, w := range works {
-			if len(w.drop) == 0 {
-				continue
-			}
-			newContent := rewrite.Apply(w.content, w.drop)
-			if err := overwrite(w.absPath, newContent); err != nil {
-				fmt.Fprintln(stderr, err)
-				return exitUsage
-			}
-		}
-		fmt.Fprint(stdout, format.Fix(fileResults))
-		return exitOK
-	}
-
-	fmt.Fprint(stdout, format.Check(fileResults))
-	if pruneCount > 0 {
-		return exitPrunesFound
-	}
-	return exitOK
 }
